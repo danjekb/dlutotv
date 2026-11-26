@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="pl" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0E1113" />
+  <title>DlutoTV Web — Telewizja na żywo</title>
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/danjekb/tools/main/icon.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: { ink: '#0E1113', neon: '#2EE6D6' },
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] }
+        }
+      }
+    }
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/hls.js@latest/dist/hls.min.js"></script>
+  <script src="https://cdn.dashjs.org/latest/dash.all.min.js"></script>
+  <style>
+    html, body { background: #0E1113; color: #fff; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0E1113; }
+    ::-webkit-scrollbar-thumb { background: #263238; border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #2EE6D6; }
+    .glow { box-shadow: 0 0 24px rgba(46,230,214,.18); }
+    .neon-text { text-shadow: 0 0 18px rgba(46,230,214,.45); }
+    .card-active { border-color: #2EE6D6 !important; box-shadow: 0 0 0 1px rgba(46,230,214,.45), 0 0 22px rgba(46,230,214,.14); }
+    .fade-in { animation: fade .25s ease-out; }
+    @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+    video { background: #000; }
+  </style>
+</head>
+<body class="min-h-screen bg-[#0E1113] text-white antialiased">
+
+  <!-- Mobile overlay -->
+  <div id="mobileOverlay" class="fixed inset-0 z-40 hidden bg-black/70 backdrop-blur-sm lg:hidden"></div>
+
+  <div class="flex min-h-screen">
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="fixed inset-y-0 left-0 z-50 flex w-[274px] shrink-0 flex-col border-r border-white/5 bg-[#0B0E10] transition-transform duration-300 lg:translate-x-0 lg:static -translate-x-full">
+      <div class="flex items-center gap-3 border-b border-white/5 px-5 py-5">
+        <img src="https://raw.githubusercontent.com/danjekb/tools/main/icon.png" alt="DlutoTV" class="h-10 w-10 rounded-xl glow" />
+        <div class="min-w-0">
+          <div class="text-lg font-extrabold tracking-tight">Dluto<span class="text-[#2EE6D6] neon-text">TV</span></div>
+          <div class="text-[10px] uppercase tracking-[.2em] text-white/35">Web · IPTV PL</div>
+        </div>
+      </div>
+
+      <div class="px-4 pt-4">
+        <label class="relative block">
+          <svg class="absolute left-3 top-2.5 h-4 w-4 text-white/35" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search" type="search" placeholder="Szukaj kanału…" class="w-full rounded-xl border border-white/10 bg-white/5 py-2 pl-9 pr-3 text-sm outline-none placeholder:text-white/30 focus:border-[#2EE6D6]/60" />
+        </label>
+      </div>
+
+      <nav id="categories" class="mt-4 flex-1 space-y-1 overflow-y-auto px-3 pb-6"></nav>
+
+      <div class="border-t border-white/5 px-5 py-4 text-[11px] text-white/35">
+        <div id="sidebarStatus">Ładowanie kanałów…</div>
+        <div class="mt-1">Dane: poland.m3u · EPG: PL1</div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="min-w-0 flex-1 lg:pl-0">
+      <!-- Top bar -->
+      <header class="sticky top-0 z-30 flex items-center gap-3 border-b border-white/5 bg-[#0E1113]/90 px-4 py-3 backdrop-blur-xl sm:px-6">
+        <button id="menuBtn" class="rounded-lg border border-white/10 p-2 text-white/70 hover:border-[#2EE6D6]/50 hover:text-[#2EE6D6] lg:hidden" aria-label="Otwórz menu">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <img src="https://raw.githubusercontent.com/danjekb/tools/main/icon.png" alt="" class="hidden h-8 w-8 rounded-lg sm:block" />
+        <h1 class="text-base font-bold sm:text-lg">Dluto<span class="text-[#2EE6D6] neon-text">TV</span> <span class="font-normal text-white/40">Web</span></h1>
+        <div class="ml-auto flex items-center gap-2 text-xs text-white/45">
+          <span id="epgStatus" class="rounded-full border border-white/10 px-2.5 py-1">EPG: ładowanie…</span>
+          <span id="channelCount" class="rounded-full border border-white/10 px-2.5 py-1">0 kanałów</span>
+        </div>
+      </header>
+
+      <div class="mx-auto max-w-[1500px] px-4 py-5 sm:px-6">
+
+        <!-- MIXED CONTENT WARNING -->
+        <div id="mixedWarning" class="mb-4 hidden items-center gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+          <div class="min-w-0 flex-1">
+            <b>Przeglądarka zablokowała strumień HTTP</b> (Mixed Content na HTTPS). Użyj przycisku poniżej i otwórz link w VLC / aplikacji IPTV.
+          </div>
+          <button id="copyStreamBtn" class="shrink-0 rounded-xl border border-amber-300/40 bg-amber-300/10 px-3 py-2 font-semibold hover:bg-amber-300/20">Kopiuj link strumienia (VLC / IPTV)</button>
+        </div>
+
+        <!-- PLAYER -->
+        <section id="videoWrap" class="relative aspect-video w-full overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl glow">
+          <video id="video" class="h-full w-full" controls playsinline preload="metadata"></video>
+
+          <!-- active channel badge -->
+          <div class="pointer-events-none absolute left-4 top-4 flex items-center gap-3 rounded-xl bg-black/55 px-3 py-2 backdrop-blur">
+            <img id="playerLogo" src="https://raw.githubusercontent.com/danjekb/tools/main/icon.png" alt="" class="h-9 w-9 rounded-lg object-contain" />
+            <div class="min-w-0">
+              <div id="playerName" class="max-w-[60vw] truncate text-sm font-bold sm:max-w-md">Wybierz kanał</div>
+              <div id="playerGroup" class="text-[11px] text-white/50">Telewizja na żywo</div>
+            </div>
+          </div>
+
+          <!-- player actions -->
+          <div class="absolute right-4 top-4 flex gap-2">
+            <button id="favBtn" title="Ulubione" class="rounded-xl border border-white/15 bg-black/55 px-3 py-2 text-lg backdrop-blur hover:border-[#2EE6D6]/60">☆</button>
+            <button id="fullscreenBtn" title="Pełny ekran (F)" class="rounded-xl border border-white/15 bg-black/55 px-3 py-2 text-sm backdrop-blur hover:border-[#2EE6D6]/60">⛶</button>
+          </div>
+
+          <!-- error overlay -->
+          <div id="playerError" class="absolute inset-0 hidden flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center">
+            <div id="playerErrorText" class="max-w-lg text-sm text-white/75"></div>
+            <button id="retryBtn" class="rounded-xl border border-[#2EE6D6]/40 bg-[#2EE6D6]/10 px-4 py-2 text-sm font-semibold text-[#2EE6D6]">Spróbuj ponownie</button>
+          </div>
+        </section>
+
+        <!-- EPG UNDER PLAYER -->
+        <section class="mt-4 grid gap-3 rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:grid-cols-[1fr_auto] sm:items-center">
+          <div class="min-w-0">
+            <div class="mb-1 flex items-center gap-2 text-[11px] uppercase tracking-widest text-[#2EE6D6]">Teraz na ekranie</div>
+            <div id="epgTitle" class="truncate text-lg font-bold">—</div>
+            <div id="epgTimes" class="mt-0.5 text-xs text-white/45">—</div>
+            <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div id="epgBar" class="h-full w-0 rounded-full bg-[#2EE6D6] transition-all duration-500"></div>
+            </div>
+          </div>
+          <div class="sm:border-l sm:border-white/10 sm:pl-5">
+            <div class="mb-1 text-[11px] uppercase tracking-widest text-white/40">Następnie</div>
+            <div id="epgNext" class="max-w-sm text-sm text-white/75">—</div>
+          </div>
+        </section>
+
+        <!-- CHANNEL HEADING -->
+        <div class="mt-7 mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 id="listTitle" class="text-xl font-extrabold tracking-tight">Wszystkie kanały</h2>
+            <p id="listSubtitle" class="text-xs text-white/40">Kliknij kanał, aby rozpocząć odtwarzanie · ↑ ↓ zmiana kanału · F pełny ekran · M wyciszenie</p>
+          </div>
+          <div id="listCount" class="text-xs text-white/40"></div>
+        </div>
+
+        <!-- CHANNEL GRID -->
+        <section id="channelGrid" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"></section>
+      </div>
+    </main>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="pointer-events-none fixed bottom-5 left-1/2 z-[60] hidden -translate-x-1/2 rounded-xl border border-[#2EE6D6]/40 bg-[#0B0E10] px-4 py-3 text-sm text-[#2EE6D6] shadow-xl"></div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    const M3U_URL = 'https://raw.githubusercontent.com/danjekb/tools/main/poland.m3u';
+    const EPG_URL = 'https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz';
+    const ICON = 'https://raw.githubusercontent.com/danjekb/tools/main/icon.png';
+    const FAV_KEY = 'dlutotv_favorites_v1';
+
+    const GROUPS = [
+      'Wszystkie', 'Ulubione', 'Ogólne / FTA', 'Film i Seriale', 'Sport', 'Informacyjne',
+      'Dokument i Wiedza', 'Dla Dzieci', 'Muzyczne', 'Lifestyle i Rozrywka', 'Lokalne', 'Religijne', 'Inne'
+    ];
+
+    const GROUP_RULES = [
+      ['Sport', /sport|sports/i],
+      ['Film i Seriale', /film|serial|kino|movie/i],
+      ['Dla Dzieci', /dziec|kids|dla dzieci/i],
+      ['Muzyczne', /muzycz|music/i],
+      ['Informacyjne', /informacyj|biznes|news|info/i],
+      ['Dokument i Wiedza', /dokument|wiedza|document/i],
+      ['Lifestyle i Rozrywka', /lifestyle|rozryw|entertainment/i],
+      ['Lokalne', /lokaln|local/i],
+      ['Religijne', /religij|religia/i],
+      ['Ogólne / FTA', /fta|fast|relay|ogóln|ogol/i]
+    ];
+
+    const $ = (id) => document.getElementById(id);
+    const state = {
+      channels: [],
+      filtered: [],
+      epg: {},
+      epgReady: false,
+      group: 'Wszystkie',
+      query: '',
+      current: null,
+      favorites: new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]')),
+      hls: null,
+      dash: null,
+      cardRefs: new Map()
+    };
+
+    /* ---------- helpers ---------- */
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const norm = (s) => String(s || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, '').trim();
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+    const hhmm = (ts) => ts ? new Date(ts).toLocaleTimeString('pl-PL', {hour:'2-digit', minute:'2-digit'}) : '—';
+
+    function toast(msg) {
+      const t = $('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => t.classList.add('hidden'), 2600);
+    }
+
+    function mapGroup(raw) {
+      const g = String(raw || '').trim();
+      for (const [name, re] of GROUP_RULES) if (re.test(g)) return name;
+      return 'Inne';
+    }
+
+    /* ---------- M3U ---------- */
+    function parseM3U(text) {
+      const out = [];
+      let pending = null;
+      for (let raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line) continue;
+        if (line.startsWith('#EXTINF:')) {
+          const info = line.slice(8);
+          const attrs = {};
+          for (const m of info.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[m[1].toLowerCase()] = m[2];
+          const name = (info.split(',').pop() || '').trim() || 'Kanał bez nazwy';
+          pending = {
+            id: attrs['tvg-id'] || '',
+            logo: attrs['tvg-logo'] || ICON,
+            groupRaw: attrs['group-title'] || 'Inne',
+            group: mapGroup(attrs['group-title']),
+            name,
+            url: ''
+          };
+        } else if (line.startsWith('#')) {
+          continue;
+        } else if (pending) {
+          pending.url = line;
+          if (pending.url.startsWith('http')) out.push(pending);
+          pending = null;
+        }
+      }
+      return out;
+    }
+
+    async function loadChannels() {
+      const res = await fetch(M3U_URL, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const channels = parseM3U(await res.text());
+      state.channels = channels;
+      $('channelCount').textContent = channels.length + ' kanałów';
+      $('sidebarStatus').textContent = channels.length + ' kanałów załadowanych';
+      renderCategories();
+      applyFilter();
+      if (channels.length) selectChannel(channels[0]);
+    }
+
+    /* ---------- EPG ---------- */
+    function parseXmltvDate(s) {
+      if (!s) return 0;
+      const m = String(s).match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-])(\d{2})(\d{2}))?/);
+      if (!m) return Date.parse(s) || 0;
+      const [, y, mo, d, h, mi, se, sign, oh, om] = m;
+      const tz = sign ? `${sign}${oh}:${om}` : 'Z';
+      return new Date(`${y}-${mo}-${d}T${h}:${mi}:${se}${tz}`).getTime();
+    }
+
+    async function loadEPG() {
+      try {
+        const res = await fetch(EPG_URL, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        let xml;
+        if (/\.gz($|\?)/i.test(EPG_URL) || (res.headers.get('content-type') || '').includes('gzip')) {
+          if (!window.DecompressionStream) throw new Error('Brak DecompressionStream');
+          const stream = res.body.pipeThrough(new DecompressionStream('gzip'));
+          xml = await new Response(stream).text();
+        } else {
+          xml = await res.text();
+        }
+        const doc = new DOMParser().parseFromString(xml, 'application/xml');
+        if (doc.querySelector('parsererror')) throw new Error('Nieprawidłowy XML');
+
+        const index = {};
+        const add = (key, p) => { if (!key) return; (index[key] ||= []).push(p); };
+
+        doc.querySelectorAll('channel').forEach((ch) => {
+          ch.querySelectorAll('display-name').forEach((dn) => {
+            add(norm(dn.textContent), { __alias: ch.getAttribute('id') });
+          });
+        });
+
+        doc.querySelectorAll('programme').forEach((p) => {
+          const ch = p.getAttribute('channel') || '';
+          const start = parseXmltvDate(p.getAttribute('start'));
+          const stop = parseXmltvDate(p.getAttribute('stop'));
+          if (!start || !stop || stop <= start) return;
+          const item = {
+            start, stop,
+            title: p.querySelector('title')?.textContent?.trim() || 'Bez tytułu',
+            desc: p.querySelector('desc')?.textContent?.trim() || ''
+          };
+          add(norm(ch), item);
+        });
+
+        for (const key of Object.keys(index)) index[key].sort((a, b) => a.start - b.start);
+        state.epg = index;
+        state.epgReady = true;
+        $('epgStatus').textContent = 'EPG: gotowy';
+        $('epgStatus').className = 'rounded-full border border-[#2EE6D6]/40 bg-[#2EE6D6]/10 px-2.5 py-1 text-[#2EE6D6]';
+      } catch (e) {
+        state.epgReady = false;
+        $('epgStatus').textContent = 'EPG: niedostępny (CORS)';
+        $('epgStatus').title = String(e.message || e);
+      }
+      updateEPG();
+    }
+
+    function epgFor(channel) {
+      if (!channel || !state.epgReady) return null;
+      const keys = [norm(channel.id), norm(channel.name), norm(channel.name.replace(/\s*\(?\d+[pi]\)?/gi, ''))];
+      const aliases = [];
+      for (const k of keys) {
+        const a = state.epg[k]?.[0];
+        if (a && a.__alias) aliases.push(norm(a.__alias));
+      }
+      const wanted = [...keys, ...aliases].filter(Boolean);
+      let list = null;
+      for (const k of wanted) if (state.epg[k] && state.epg[k].some(x => x.start)) { list = state.epg[k]; break; }
+      if (!list) {
+        for (const [k, v] of Object.entries(state.epg)) {
+          if (v.some(x => x.__alias)) continue;
+          if (wanted.some(w => w && (k.includes(w) || w.includes(k)))) { list = v; break; }
+        }
+      }
+      if (!list) return null;
+      const now = Date.now();
+      const sorted = list.filter(x => x.start).sort((a, b) => a.start - b.start);
+      let idx = sorted.findIndex(p => p.start <= now && p.stop > now);
+      if (idx < 0) idx = sorted.findIndex(p => p.start > now) - 1;
+      const current = sorted[idx] || null;
+      const next = sorted[idx + 1] || null;
+      const pct = current ? clamp(((now - current.start) / (current.stop - current.start)) * 100, 0, 100) : 0;
+      return { current, next, pct };
+    }
+
+    function updateEPG() {
+      const e = epgFor(state.current);
+      if (!e) {
+        $('epgTitle').textContent = state.epgReady ? 'Brak danych EPG dla tego kanału' : 'EPG niedostępny w tej przeglądarce (CORS)';
+        $('epgTimes').textContent = '—';
+        $('epgNext').textContent = '—';
+        $('epgBar').style.width = '0%';
+      } else {
+        $('epgTitle').textContent = e.current?.title || 'Poza emisją';
+        $('epgTimes').textContent = e.current ? `${hhmm(e.current.start)} – ${hhmm(e.current.stop)} · ${Math.round(e.pct)}%` : '—';
+        $('epgNext').textContent = e.next ? `${hhmm(e.next.start)} · ${e.next.title}` : '—';
+        $('epgBar').style.width = e.pct + '%';
+      }
+      state.cardRefs.forEach((refs, id) => {
+        const ch = state.channels.find(c => c.id === id) || state.filtered.find(c => c.id === id);
+        const d = epgFor(ch);
+        refs.title.textContent = d?.current?.title || (state.epgReady ? 'Brak EPG' : 'EPG offline');
+        refs.bar.style.width = (d?.pct || 0) + '%';
+      });
+    }
+    setInterval(updateEPG, 30000);
+
+    /* ---------- rendering ---------- */
+    function renderCategories() {
+      const counts = {};
+      state.channels.forEach(c => counts[c.group] = (counts[c.group] || 0) + 1);
+      counts['Ulubione'] = state.favorites.size;
+      $('categories').innerHTML = GROUPS.map(g => {
+        const active = g === state.group;
+        const icon = g === 'Ulubione' ? '★' : g === 'Wszystkie' ? '▦' : '•';
+        return `<button data-group="${esc(g)}" class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${active ? 'bg-[#2EE6D6]/15 text-[#2EE6D6] border border-[#2EE6D6]/30' : 'text-white/65 hover:bg-white/5 border border-transparent'}">
+          <span class="w-5 text-center text-base">${icon}</span>
+          <span class="flex-1 truncate">${esc(g)}</span>
+          <span class="text-[11px] text-white/30">${counts[g] || 0}</span>
+        </button>`;
+      }).join('');
+      $('categories').querySelectorAll('[data-group]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.group = btn.dataset.group;
+          renderCategories();
+          applyFilter();
+          closeSidebar();
+        });
+      });
+    }
+
+    function applyFilter() {
+      const q = norm(state.query);
+      state.filtered = state.channels.filter(c => {
+        const okGroup = state.group === 'Wszystkie' || (state.group === 'Ulubione' ? state.favorites.has(c.id) : c.group === state.group);
+        const okQuery = !q || norm(c.name).includes(q) || norm(c.id).includes(q) || norm(c.groupRaw).includes(q);
+        return okGroup && okQuery;
+      });
+      $('listTitle').textContent = state.group;
+      $('listCount').textContent = state.filtered.length + ' kanałów';
+      $('listSubtitle').textContent = 'Kliknij kanał, aby rozpocząć odtwarzanie · ↑ ↓ zmiana kanału · F pełny ekran · M wyciszenie';
+      renderChannels();
+      updateEPG();
+    }
+
+    function renderChannels() {
+      const grid = $('channelGrid');
+      state.cardRefs.clear();
+      if (!state.filtered.length) {
+        grid.innerHTML = `<div class="col-span-full rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center text-white/45">Brak kanałów do wyświetlenia.</div>`;
+        return;
+      }
+      grid.innerHTML = state.filtered.map((c, i) => {
+        const fav = state.favorites.has(c.id);
+        return `<div data-channel="${c.id}" role="button" tabindex="0" class="group cursor-pointer rounded-2xl border border-white/10 bg-white/[0.025] p-3 transition hover:border-[#2EE6D6]/40 hover:bg-white/[0.05] ${state.current?.id === c.id ? 'card-active' : ''}">
+          <div class="flex items-center gap-3">
+            <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-black/40">
+              <img src="${esc(c.logo)}" alt="" class="h-full w-full object-contain" onerror="this.style.display='none'" />
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm font-bold">${esc(c.name)}</div>
+              <div class="truncate text-[11px] text-[#2EE6D6]/85" data-epg-title="${c.id}">—</div>
+              <div class="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/10"><div class="h-full w-0 rounded-full bg-[#2EE6D6]" data-epg-bar="${c.id}"></div></div>
+            </div>
+            <button data-fav="${c.id}" title="Ulubione" class="shrink-0 rounded-lg px-2 py-1 text-lg ${fav ? 'text-[#2EE6D6]' : 'text-white/25 hover:text-white/60'}">${fav ? '★' : '☆'}</button>
+          </div>
+          <div class="mt-2 flex items-center justify-between text-[10px] text-white/30">
+            <span class="truncate">${esc(c.groupRaw)}</span>
+            <span>${esc(c.url.split('?')[0].split('/').pop())}</span>
+          </div>
+        </div>`;
+      }).join('');
+
+      grid.querySelectorAll('[data-channel]').forEach(el => {
+        const id = el.dataset.channel;
+        state.cardRefs.set(id, {
+          title: el.querySelector('[data-epg-title]'),
+          bar: el.querySelector('[data-epg-bar]')
+        });
+        el.addEventListener('click', (ev) => {
+          if (ev.target.closest('[data-fav]')) return;
+          const ch = state.channels.find(c => c.id === id);
+          if (ch) selectChannel(ch);
+        });
+        el.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); el.click(); }
+        });
+      });
+      grid.querySelectorAll('[data-fav]').forEach(btn => {
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); toggleFavorite(btn.dataset.fav); });
+      });
+      updateEPG();
+    }
+
+    function toggleFavorite(id) {
+      if (state.favorites.has(id)) state.favorites.delete(id);
+      else state.favorites.add(id);
+      localStorage.setItem(FAV_KEY, JSON.stringify([...state.favorites]));
+      renderCategories();
+      applyFilter();
+      if (state.current?.id === id) updateFavButton();
+    }
+
+    function updateFavButton() {
+      const fav = state.current && state.favorites.has(state.current.id);
+      $('favBtn').textContent = fav ? '★' : '☆';
+      $('favBtn').classList.toggle('text-[#2EE6D6]', !!fav);
+    }
+
+    /* ---------- player ---------- */
+    function destroyPlayer() {
+      try { state.hls?.destroy(); } catch (_) {}
+      try { state.dash?.reset(); } catch (_) {}
+      state.hls = null; state.dash = null;
+      const v = $('video');
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+
+    function showError(msg) {
+      $('playerErrorText').textContent = msg;
+      $('playerError').classList.remove('hidden');
+      $('playerError').classList.add('flex');
+    }
+    function hideError() {
+      $('playerError').classList.add('hidden');
+      $('playerError').classList.remove('flex');
+    }
+
+    function selectChannel(ch) {
+      state.current = ch;
+      $('playerName').textContent = ch.name;
+      $('playerGroup').textContent = ch.groupRaw + ' · ' + ch.group;
+      $('playerLogo').src = ch.logo || ICON;
+      updateFavButton();
+      gridHighlight();
+      hideError();
+      playStream(ch);
+      updateEPG();
+    }
+
+    function gridHighlight() {
+      document.querySelectorAll('[data-channel]').forEach(el => {
+        el.classList.toggle('card-active', el.dataset.channel === state.current?.id);
+      });
+    }
+
+    function playStream(ch) {
+      if (!ch?.url) return;
+      destroyPlayer();
+      const url = ch.url;
+      const v = $('video');
+
+      if (location.protocol === 'https:' && url.startsWith('http://')) {
+        $('mixedWarning').classList.remove('hidden');
+        $('mixedWarning').classList.add('flex');
+      } else {
+        $('mixedWarning').classList.add('hidden');
+        $('mixedWarning').classList.remove('flex');
+      }
+
+      const isHls = /\.m3u8($|\?)/i.test(url) || /m3u8/i.test(url);
+      const isDash = /\.mpd($|\?)/i.test(url);
+
+      try {
+        if (isHls) {
+          if (v.canPlayType('application/vnd.apple.mpegurl')) {
+            v.src = url;
+          } else if (window.Hls && Hls.isSupported()) {
+            state.hls = new Hls({ enableWorker: true, lowBufferWatchdogPeriod: 5 });
+            state.hls.loadSource(url);
+            state.hls.attachMedia(v);
+            state.hls.on(Hls.Events.ERROR, (_, data) => {
+              if (data.fatal) showError('Nie udało się odtworzyć strumienia HLS: ' + (data.details || 'błąd sieci'));
+            });
+          } else {
+            showError('Ta przeglądarka nie obsługuje HLS. Otwórz link w VLC.');
+          }
+        } else if (isDash && window.dashjs) {
+          state.dash = dashjs.MediaPlayer().create();
+          state.dash.initialize(v, url, true);
+        } else {
+          v.src = url;
+        }
+        v.play().catch(() => {});
+      } catch (e) {
+        showError('Błąd odtwarzania: ' + (e.message || e));
+      }
+    }
+
+    function nextChannel(delta) {
+      if (!state.filtered.length) return;
+      const idx = state.filtered.findIndex(c => c.id === state.current?.id);
+      const next = state.filtered[(idx + delta + state.filtered.length) % state.filtered.length];
+      selectChannel(next);
+      document.querySelector(`[data-channel="${CSS.escape(next.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    async function copyStream() {
+      const url = state.current?.url || '';
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = url; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); ta.remove();
+      }
+      toast('Link strumienia skopiowany');
+    }
+
+    /* ---------- UI events ---------- */
+    function openSidebar() {
+      $('sidebar').classList.remove('-translate-x-full');
+      $('mobileOverlay').classList.remove('hidden');
+    }
+    function closeSidebar() {
+      $('sidebar').classList.add('-translate-x-full');
+      $('mobileOverlay').classList.add('hidden');
+    }
+    $('menuBtn').addEventListener('click', openSidebar);
+    $('mobileOverlay').addEventListener('click', closeSidebar);
+
+    $('search').addEventListener('input', (e) => { state.query = e.target.value; applyFilter(); });
+    $('favBtn').addEventListener('click', () => { if (state.current) toggleFavorite(state.current.id); });
+    $('fullscreenBtn').addEventListener('click', toggleFullscreen);
+    $('video').addEventListener('dblclick', toggleFullscreen);
+    $('copyStreamBtn').addEventListener('click', copyStream);
+    $('retryBtn').addEventListener('click', () => { hideError(); if (state.current) playStream(state.current); });
+    $('video').addEventListener('error', () => {
+      if (!state.hls && !state.dash) showError('Nie udało się otworzyć strumienia. Sprawdź link lub użyj VLC.');
+    });
+
+    function toggleFullscreen() {
+      const el = $('videoWrap');
+      if (!document.fullscreenElement) el.requestFullscreen?.().catch(() => toast('Pełny ekran niedostępny'));
+      else document.exitFullscreen?.();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, textarea, [contenteditable="true"]')) return;
+      if (e.key === 'ArrowDown') { e.preventDefault(); nextChannel(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); nextChannel(-1); }
+      else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
+      else if (e.key.toLowerCase() === 'm') { e.preventDefault(); $('video').muted = !$('video').muted; toast($('video').muted ? 'Wyciszono' : 'Dźwięk włączony'); }
+    });
+
+    /* ---------- boot ---------- */
+    loadChannels().catch(e => {
+      $('sidebarStatus').textContent = 'Nie udało się pobrać listy kanałów';
+      $('channelGrid').innerHTML = `<div class="col-span-full rounded-2xl border border-red-400/30 bg-red-400/10 p-8 text-center text-red-200">Błąd pobierania poland.m3u: ${esc(e.message)}</div>`;
+    });
+    loadEPG();
+    renderCategories();
+    updateEPG();
+  })();
+  </script>
+</body>
+</html>
