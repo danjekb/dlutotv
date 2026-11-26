@@ -156,7 +156,6 @@
 
     const M3U_URL = 'https://raw.githubusercontent.com/danjekb/tools/main/poland.m3u';
     const EPG_URL = 'https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz';
-    const EPG_LOCAL = './epg.xml.gz'; // cache publikowana przez GitHub Actions (ten sam origin → brak CORS)
     const ICON = 'https://raw.githubusercontent.com/danjekb/tools/main/icon.png';
     const FAV_KEY = 'dlutotv_favorites_v1';
 
@@ -266,45 +265,18 @@
       return new Date(`${y}-${mo}-${d}T${h}:${mi}:${se}${tz}`).getTime();
     }
 
-    async function fetchEpgXml(url) {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const buf = await res.arrayBuffer();
-      const b = new Uint8Array(buf.slice(0, 2));
-      // Rozpoznajemy gzip po magic number, nie po URL-i ani nagłówku (proxy/cache mogą zmienić typ).
-      if (b[0] === 0x1f && b[1] === 0x8b) {
-        if (!window.DecompressionStream) throw new Error('Brak DecompressionStream');
-        const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
-        return await new Response(stream).text();
-      }
-      return new TextDecoder().decode(buf);
-    }
-
     async function loadEPG() {
-      let xml = null;
-      let source = '';
-      let lastError = null;
-      // 1) próba bezpośrednia (działa tam, gdzie serwer dopuszcza CORS),
-      // 2) cache z tego samego originu (GitHub Pages) – zawsze bez CORS.
-      for (const [url, label] of [[EPG_URL, 'na żywo'], [EPG_LOCAL, 'cache GitHub']]) {
-        try {
-          xml = await fetchEpgXml(url);
-          source = label;
-          break;
-        } catch (e) {
-          lastError = e;
-        }
-      }
-
-      if (!xml) {
-        state.epgReady = false;
-        $('epgStatus').textContent = 'EPG: niedostępny';
-        $('epgStatus').title = String(lastError?.message || lastError || 'brak danych');
-        updateEPG();
-        return;
-      }
-
       try {
+        const res = await fetch(EPG_URL, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        let xml;
+        if (/\.gz($|\?)/i.test(EPG_URL) || (res.headers.get('content-type') || '').includes('gzip')) {
+          if (!window.DecompressionStream) throw new Error('Brak DecompressionStream');
+          const stream = res.body.pipeThrough(new DecompressionStream('gzip'));
+          xml = await new Response(stream).text();
+        } else {
+          xml = await res.text();
+        }
         const doc = new DOMParser().parseFromString(xml, 'application/xml');
         if (doc.querySelector('parsererror')) throw new Error('Nieprawidłowy XML');
 
@@ -330,15 +302,14 @@
           add(norm(ch), item);
         });
 
-        for (const key of Object.keys(index)) index[key].sort((a, b) => (a.start || 0) - (b.start || 0));
+        for (const key of Object.keys(index)) index[key].sort((a, b) => a.start - b.start);
         state.epg = index;
         state.epgReady = true;
-        $('epgStatus').textContent = 'EPG: ' + source;
-        $('epgStatus').title = source === 'na żywo' ? EPG_URL : 'Cache odświeżana przez GitHub Actions';
+        $('epgStatus').textContent = 'EPG: gotowy';
         $('epgStatus').className = 'rounded-full border border-[#2EE6D6]/40 bg-[#2EE6D6]/10 px-2.5 py-1 text-[#2EE6D6]';
       } catch (e) {
         state.epgReady = false;
-        $('epgStatus').textContent = 'EPG: błąd parsera';
+        $('epgStatus').textContent = 'EPG: niedostępny (CORS)';
         $('epgStatus').title = String(e.message || e);
       }
       updateEPG();
