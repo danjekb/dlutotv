@@ -111,7 +111,7 @@
 
           <!-- error overlay -->
           <div id="playerError" class="absolute inset-0 hidden flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center">
-            <div id="playerErrorText" class="max-w-lg text-sm text-white/75"></div>
+            <div id="playerErrorText" class="w-full max-w-md text-center text-sm text-white/75"></div>
             <button id="retryBtn" class="rounded-xl border border-[#2EE6D6]/40 bg-[#2EE6D6]/10 px-4 py-2 text-sm font-semibold text-[#2EE6D6]">Spróbuj ponownie</button>
           </div>
         </section>
@@ -158,6 +158,15 @@
     const EPG_URL = 'https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz';
     const ICON = 'https://raw.githubusercontent.com/danjekb/tools/main/icon.png';
     const FAV_KEY = 'dlutotv_favorites_v1';
+    const PROXY_URL = 'https://dlutotv.danoneqm.workers.dev';
+
+    // Przekaźnik Cloudflare omija CORS dla EPG, Mixed Content dla http:// i podaje nagłówki.
+    function proxify(url, referer = null, ua = null) {
+      let out = `${PROXY_URL}/?url=${encodeURIComponent(url)}`;
+      if (referer) out += `&referer=${encodeURIComponent(referer)}`;
+      if (ua) out += `&ua=${encodeURIComponent(ua)}`;
+      return out;
+    }
 
     const GROUPS = [
       'Wszystkie', 'Ulubione', 'Ogólne / FTA', 'Film i Seriale', 'Sport', 'Informacyjne',
@@ -216,6 +225,8 @@
     function parseM3U(text) {
       const out = [];
       let pending = null;
+      let optUserAgent = null;
+      let optReferer = null;
       for (let raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
         const line = raw.trim();
         if (!line) continue;
@@ -230,14 +241,30 @@
             groupRaw: attrs['group-title'] || 'Inne',
             group: mapGroup(attrs['group-title']),
             name,
-            url: ''
+            url: '',
+            userAgent: attrs['http-user-agent'] || attrs['user-agent'] || null,
+            referer: attrs['http-referrer'] || attrs['http-referer'] || null
           };
+        } else if (line.startsWith('#EXTVLCOPT:')) {
+          // Opcje VLC występują bezpośrednio przed linkiem strumienia.
+          const opt = line.slice('#EXTVLCOPT:'.length).trim();
+          const eq = opt.indexOf('=');
+          if (eq > 0) {
+            const key = opt.slice(0, eq).trim().toLowerCase();
+            const value = opt.slice(eq + 1).trim();
+            if (key === 'http-user-agent' || key === 'user-agent') optUserAgent = value;
+            if (key === 'http-referrer' || key === 'http-referer' || key === 'referrer' || key === 'referer') optReferer = value;
+          }
         } else if (line.startsWith('#')) {
           continue;
         } else if (pending) {
           pending.url = line;
+          pending.userAgent = optUserAgent || pending.userAgent;
+          pending.referer = optReferer || pending.referer;
           if (pending.url.startsWith('http')) out.push(pending);
           pending = null;
+          optUserAgent = null;
+          optReferer = null;
         }
       }
       return out;
@@ -267,7 +294,7 @@
 
     async function loadEPG() {
       try {
-        const res = await fetch(EPG_URL, { cache: 'no-store' });
+        const res = await fetch(proxify(EPG_URL), { cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         let xml;
         if (/\.gz($|\?)/i.test(EPG_URL) || (res.headers.get('content-type') || '').includes('gzip')) {
@@ -305,7 +332,7 @@
         for (const key of Object.keys(index)) index[key].sort((a, b) => a.start - b.start);
         state.epg = index;
         state.epgReady = true;
-        $('epgStatus').textContent = 'EPG: gotowy';
+        $('epgStatus').textContent = 'EPG: przez proxy';
         $('epgStatus').className = 'rounded-full border border-[#2EE6D6]/40 bg-[#2EE6D6]/10 px-2.5 py-1 text-[#2EE6D6]';
       } catch (e) {
         state.epgReady = false;
@@ -512,7 +539,11 @@
       const url = ch.url;
       const v = $('video');
 
-      if (location.protocol === 'https:' && url.startsWith('http://')) {
+      // Przekaźnik tylko wtedy, gdy jest potrzebny: http:// lub własny Referer / User-Agent.
+      const needsProxy = url.startsWith('http://') || !!ch.userAgent || !!ch.referer;
+      const playUrl = needsProxy ? proxify(url, ch.referer, ch.userAgent) : url;
+
+      if (location.protocol === 'https:' && playUrl.startsWith('http://')) {
         $('mixedWarning').classList.remove('hidden');
         $('mixedWarning').classList.add('flex');
       } else {
@@ -525,11 +556,11 @@
 
       try {
         if (isHls) {
-          if (v.canPlayType('application/vnd.apple.mpegurl')) {
-            v.src = url;
+          if (v.canPlayType('application/vnd.apple.mpegurl') && !needsProxy) {
+            v.src = playUrl;
           } else if (window.Hls && Hls.isSupported()) {
             state.hls = new Hls({ enableWorker: true, lowBufferWatchdogPeriod: 5 });
-            state.hls.loadSource(url);
+            state.hls.loadSource(playUrl);
             state.hls.attachMedia(v);
             state.hls.on(Hls.Events.ERROR, (_, data) => {
               if (data.fatal) showError('Nie udało się odtworzyć strumienia HLS: ' + (data.details || 'błąd sieci'));
@@ -539,9 +570,9 @@
           }
         } else if (isDash && window.dashjs) {
           state.dash = dashjs.MediaPlayer().create();
-          state.dash.initialize(v, url, true);
+          state.dash.initialize(v, playUrl, true);
         } else {
-          v.src = url;
+          v.src = playUrl;
         }
         v.play().catch(() => {});
       } catch (e) {
